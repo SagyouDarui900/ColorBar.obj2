@@ -1,0 +1,363 @@
+--label:カスタムオブジェクト
+--information:カラーバー
+
+--group:サイズ設定
+--track@size_x:サイズX,1,16384,1280,1
+--track@size_y:サイズY,1,16384,720,1
+--trackgroup@size_x,size_y:解像度
+--select@aspect_ratio:アスペクト比=2,カスタム=0,4:3=1,16:9=2,16:10=3
+--hide@size_y:aspect_ratio~=0
+--group
+
+--group:カラーバー設定
+--select@bar_type:種類=1,SMPTE (SD 4:3)=0,SMPTE RP 219 (HD 16:9)=1,ARIB STD-B28=2,EBU 75%=3,EBU 100%=4,グレースケール (11段階)=5,単色 (白100%)=6,単色 (赤100%)=7,単色 (緑100%)=8,単色 (青100%)=9
+--select@arib_ramp_mode:ARIB 3段目=0,連続ランプ (規格準拠)=0,5段階ステップ=1
+--hide@arib_ramp_mode:bar_type~=2
+--select@signal_range:信号レンジ=0,フルレンジ (0-255)=0,リミテッドレンジ (16-235)=1
+--group
+
+--group:ガイド表示
+--check@show_safe_area:セーフティフレーム表示,false
+--check@show_center_cross:センタークロス表示,false
+--color@guide_color:ガイド色,0xffffff
+--group
+
+local floor = math.floor
+local max = math.max
+local min = math.min
+local parse_rgb = RGB
+
+local function hd_bar_x(step)
+    return (240.0 + 1440.0 * step / 7.0) / 1920.0
+end
+
+-- SMPTE EG 1 (SD 4:3 / 3段構成)
+local smpte_sd_rows = {
+    {
+        y0 = 0.0,
+        y1 = 2.0 / 3.0,
+        x_ratios = { 0.0, 1.0 / 7.0, 2.0 / 7.0, 3.0 / 7.0, 4.0 / 7.0, 5.0 / 7.0, 6.0 / 7.0, 1.0 },
+        colors = { 0xc0c0c0, 0xc0c000, 0x00c0c0, 0x00c000, 0xc000c0, 0xc00000, 0x0000c0 }
+    },
+    {
+        y0 = 2.0 / 3.0,
+        y1 = 3.0 / 4.0,
+        x_ratios = { 0.0, 1.0 / 7.0, 2.0 / 7.0, 3.0 / 7.0, 4.0 / 7.0, 5.0 / 7.0, 6.0 / 7.0, 1.0 },
+        colors = { 0x0000c0, 0x131313, 0xc000c0, 0x131313, 0x00c0c0, 0x131313, 0xc0c0c0 }
+    },
+    {
+        y0 = 3.0 / 4.0,
+        y1 = 1.0,
+        x_ratios = { 0.0, 5.0 / 28.0, 10.0 / 28.0, 15.0 / 28.0, 20.0 / 28.0, 16.0 / 21.0, 17.0 / 21.0, 6.0 / 7.0, 1.0 },
+        colors = { 0x00214c, 0xffffff, 0x32006a, 0x131313, 0x090909, 0x131313, 0x1d1d1d, 0x131313 }
+    }
+}
+
+-- SMPTE RP 219 (HD 16:9 / 4段構成、-1 は -2% PLUGE を表す)
+local smpte_hd_7bar_x = {
+    0.0,
+    240.0 / 1920.0,
+    hd_bar_x(1.0),
+    hd_bar_x(2.0),
+    hd_bar_x(3.0),
+    hd_bar_x(4.0),
+    hd_bar_x(5.0),
+    hd_bar_x(6.0),
+    1680.0 / 1920.0,
+    1.0
+}
+
+local smpte_hd_rows = {
+    {
+        y0 = 0.0,
+        y1 = 630.0 / 1080.0,
+        x_ratios = smpte_hd_7bar_x,
+        colors = { 0x666666, 0xc0c0c0, 0xc0c000, 0x00c0c0, 0x00c000, 0xc000c0, 0xc00000, 0x0000c0, 0x666666 }
+    },
+    {
+        y0 = 630.0 / 1080.0,
+        y1 = 720.0 / 1080.0,
+        x_ratios = { 0.0, 240.0 / 1920.0, hd_bar_x(1.0), 1680.0 / 1920.0, 1.0 },
+        colors = { 0x00ffff, 0x0000c0, 0xc0c0c0, 0x0000ff }
+    },
+    {
+        y0 = 720.0 / 1080.0,
+        y1 = 810.0 / 1080.0,
+        x_ratios = { 0.0, 240.0 / 1920.0, hd_bar_x(2.0), 1680.0 / 1920.0, 1.0 },
+        colors = { 0xffff00, 0xffffff, 0x000000, 0xff0000 }
+    },
+    {
+        y0 = 810.0 / 1080.0,
+        y1 = 1.0,
+        x_ratios = {
+            0.0,
+            240.0 / 1920.0,
+            hd_bar_x(1.5),
+            hd_bar_x(3.5),
+            hd_bar_x(4.5),
+            hd_bar_x(4.5 + 1.0 / 3.0),
+            hd_bar_x(4.5 + 2.0 / 3.0),
+            hd_bar_x(5.5),
+            hd_bar_x(6.0),
+            hd_bar_x(6.5),
+            1680.0 / 1920.0,
+            1.0
+        },
+        colors = { 0x262626, 0x000000, 0xffffff, 0x000000, -1, 0x000000, 0x050505, 0x000000, 0x0a0a0a, 0x000000, 0x262626 }
+    }
+}
+
+-- ARIB STD-B28 (4段構成、同色隣接ブロック統合済み)
+local arib_y_ratios = { 0.0, 580.0 / 1080.0, 700.0 / 1080.0, 820.0 / 1080.0, 1.0 }
+
+local arib_x_row2 = {
+    0.0,
+    240.0 / 1920.0,
+    hd_bar_x(1.0),
+    hd_bar_x(2.0),
+    hd_bar_x(5.0),
+    hd_bar_x(6.0),
+    1680.0 / 1920.0,
+    1.0
+}
+
+local arib_x_ramp = { 0.0, 240.0 / 1920.0, 1680.0 / 1920.0, 1.0 }
+local arib_x_step = { 0.0, 240.0 / 1920.0, 528.0 / 1920.0, 816.0 / 1920.0, 1104.0 / 1920.0, 1392.0 / 1920.0, 1680.0 / 1920.0, 1.0 }
+local arib_x_pluge = {
+    0.0,
+    240.0 / 1920.0,
+    624.0 / 1920.0,
+    720.0 / 1920.0,
+    768.0 / 1920.0,
+    816.0 / 1920.0,
+    864.0 / 1920.0,
+    912.0 / 1920.0,
+    960.0 / 1920.0,
+    1680.0 / 1920.0,
+    1.0
+}
+
+local arib_cols_row1 = { 0x666666, 0xc0c0c0, 0xc0c000, 0x00c0c0, 0x00c000, 0xc000c0, 0xc00000, 0x0000c0, 0x666666 }
+local arib_cols_row2 = { 0xffffff, 0x00ffff, 0xc0c000, 0xffffff, 0x0000c0, 0xffff00, 0xffffff }
+local arib_cols_step = { 0x000000, 0x000000, 0x404040, 0x808080, 0xc0c0c0, 0xffffff, 0x000000 }
+local arib_cols_pluge = { 0x262626, 0xffffff, 0x000000, -1, 0x000000, 0x050505, 0x000000, 0x0a0a0a, 0x000000, 0x262626 }
+
+-- EBU / グレースケール / 単色
+local ebu_x_8bar = { 0.0, 1.0 / 8.0, 2.0 / 8.0, 3.0 / 8.0, 4.0 / 8.0, 5.0 / 8.0, 6.0 / 8.0, 7.0 / 8.0, 1.0 }
+local ebu_75_cols = { 0xffffff, 0xc0c000, 0x00c0c0, 0x00c000, 0xc000c0, 0xc00000, 0x0000c0, 0x000000 }
+local ebu_100_cols = { 0xffffff, 0xffff00, 0x00ffff, 0x00ff00, 0xff00ff, 0xff0000, 0x0000ff, 0x000000 }
+
+local gray_x_11bar = {
+    0.0, 1.0 / 11.0, 2.0 / 11.0, 3.0 / 11.0, 4.0 / 11.0, 5.0 / 11.0,
+    6.0 / 11.0, 7.0 / 11.0, 8.0 / 11.0, 9.0 / 11.0, 10.0 / 11.0, 1.0
+}
+local gray_11_cols = {
+    0x000000, 0x1a1a1a, 0x333333, 0x4d4d4d, 0x666666, 0x808080,
+    0x999999, 0xb3b3b3, 0xcccccc, 0xe6e6e6, 0xffffff
+}
+
+local solid_colors = {
+    [6] = 0xffffff,
+    [7] = 0xff0000,
+    [8] = 0x00ff00,
+    [9] = 0x0000ff
+}
+
+-- 解像度計算
+local max_w, max_h = obj.getinfo("image_max")
+local sx = min(max_w, max(floor(size_x + 0.5), 1))
+local sy
+if aspect_ratio == 1 then
+    sy = floor(sx * (3.0 / 4.0) + 0.5)
+elseif aspect_ratio == 2 then
+    sy = floor(sx * (9.0 / 16.0) + 0.5)
+elseif aspect_ratio == 3 then
+    sy = floor(sx * (10.0 / 16.0) + 0.5)
+else
+    sy = floor(size_y + 0.5)
+end
+sy = min(max_h, max(sy, 1))
+
+if obj.alpha <= 0 then
+    obj.clearbuffer("object", sx, sy)
+    return
+end
+
+local half_w = sx * 0.5
+local half_h = sy * 0.5
+local is_limited = (signal_range == 1)
+
+-- 色変換（標準描画で obj.alpha が乗算されるため不透明度 1.0 基準で生成）
+local function get_norm_color(col_int)
+    if col_int < 0 then
+        -- -2% PLUGE信号: フルレンジは 0 にクランプ、リミテッドレンジは 12/255
+        if is_limited then
+            local v = 12.0 / 255.0
+            return v, v, v, 1.0
+        end
+        return 0.0, 0.0, 0.0, 1.0
+    end
+
+    local r, g, b = parse_rgb(col_int)
+    if is_limited then
+        local scale = 219.0 / 255.0
+        r = 16.0 + r * scale
+        g = 16.0 + g * scale
+        b = 16.0 + b * scale
+    end
+    return r / 255.0, g / 255.0, b / 255.0, 1.0
+end
+
+local vertices = {}
+local v_idx = 1
+
+local function append_quad(x0, y0, x1, y1, r0, g0, b0, a0, r1, g1, b1, a1)
+    if x1 <= x0 or y1 <= y0 then
+        return
+    end
+    vertices[v_idx]     = { x0, y0, 0, r0, g0, b0, a0 }
+    vertices[v_idx + 1] = { x1, y0, 0, r1, g1, b1, a1 }
+    vertices[v_idx + 2] = { x1, y1, 0, r1, g1, b1, a1 }
+    vertices[v_idx + 3] = { x0, y1, 0, r0, g0, b0, a0 }
+    v_idx = v_idx + 4
+end
+
+local function append_block_rows(rows)
+    for row = 1, #rows do
+        local row_info = rows[row]
+        local y0 = floor(row_info.y0 * sy + 0.5) - half_h
+        local y1 = floor(row_info.y1 * sy + 0.5) - half_h
+        local x_r = row_info.x_ratios
+        local cols = row_info.colors
+
+        for col = 1, #cols do
+            local x0 = floor(x_r[col] * sx + 0.5) - half_w
+            local x1 = floor(x_r[col + 1] * sx + 0.5) - half_w
+            local rf, gf, bf, af = get_norm_color(cols[col])
+            append_quad(x0, y0, x1, y1, rf, gf, bf, af, rf, gf, bf, af)
+        end
+    end
+end
+
+-- パターン頂点生成
+if bar_type == 0 then
+    append_block_rows(smpte_sd_rows)
+elseif bar_type == 1 then
+    append_block_rows(smpte_hd_rows)
+elseif bar_type == 2 then
+    -- ARIB 1段目・2段目
+    append_block_rows({
+        { y0 = arib_y_ratios[1], y1 = arib_y_ratios[2], x_ratios = smpte_hd_7bar_x, colors = arib_cols_row1 },
+        { y0 = arib_y_ratios[2], y1 = arib_y_ratios[3], x_ratios = arib_x_row2,     colors = arib_cols_row2 }
+    })
+
+    -- ARIB 3段目（連続ランプまたは5段階ステップ）
+    if arib_ramp_mode == 0 then
+        local y0 = floor(arib_y_ratios[3] * sy + 0.5) - half_h
+        local y1 = floor(arib_y_ratios[4] * sy + 0.5) - half_h
+        local x0 = floor(arib_x_ramp[1] * sx + 0.5) - half_w
+        local x1 = floor(arib_x_ramp[2] * sx + 0.5) - half_w
+        local x2 = floor(arib_x_ramp[3] * sx + 0.5) - half_w
+        local x3 = floor(arib_x_ramp[4] * sx + 0.5) - half_w
+
+        local br, bg, bb, ba = get_norm_color(0x000000)
+        local wr, wg, wb, wa = get_norm_color(0xffffff)
+
+        append_quad(x0, y0, x1, y1, br, bg, bb, ba, br, bg, bb, ba)
+        append_quad(x1, y0, x2, y1, br, bg, bb, ba, wr, wg, wb, wa)
+        append_quad(x2, y0, x3, y1, br, bg, bb, ba, br, bg, bb, ba)
+    else
+        append_block_rows({
+            { y0 = arib_y_ratios[3], y1 = arib_y_ratios[4], x_ratios = arib_x_step, colors = arib_cols_step }
+        })
+    end
+
+    -- ARIB 4段目（PLUGE）
+    append_block_rows({
+        { y0 = arib_y_ratios[4], y1 = arib_y_ratios[5], x_ratios = arib_x_pluge, colors = arib_cols_pluge }
+    })
+elseif bar_type == 3 then
+    append_block_rows({
+        { y0 = 0.0, y1 = 1.0, x_ratios = ebu_x_8bar, colors = ebu_75_cols }
+    })
+elseif bar_type == 4 then
+    append_block_rows({
+        { y0 = 0.0, y1 = 1.0, x_ratios = ebu_x_8bar, colors = ebu_100_cols }
+    })
+elseif bar_type == 5 then
+    append_block_rows({
+        { y0 = 0.0, y1 = 1.0, x_ratios = gray_x_11bar, colors = gray_11_cols }
+    })
+else
+    local solid_col = solid_colors[bar_type] or 0xffffff
+    local rf, gf, bf, af = get_norm_color(solid_col)
+    append_quad(-half_w, -half_h, half_w, half_h, rf, gf, bf, af, rf, gf, bf, af)
+end
+
+-- セーフティフレーム・センタークロス描画
+local is_safe_area = (show_safe_area == true or show_safe_area == 1)
+local is_center_cross = (show_center_cross == true or show_center_cross == 1)
+
+if is_safe_area or is_center_cross then
+    local gr_i, gg_i, gb_i = parse_rgb(guide_color or 0xffffff)
+    local gr, gg, gb, ga = gr_i / 255.0, gg_i / 255.0, gb_i / 255.0, 1.0
+    local br, bg, bb, ba = get_norm_color(0x000000)
+
+    local min_side = min(sx, sy)
+    local line_w = max(2, floor(min_side / 360.0 + 0.5))
+    local half_line = floor(line_w * 0.5)
+    local border_w = max(1, floor(line_w * 0.5))
+
+    local function append_box_outline(ratio)
+        local box_hw = floor(sx * ratio * 0.5 + 0.5)
+        local box_hh = floor(sy * ratio * 0.5 + 0.5)
+        if box_hw <= line_w + border_w or box_hh <= line_w + border_w then
+            return
+        end
+        local outer_hw = box_hw + border_w
+        local outer_hh = box_hh + border_w
+        local inner_hw = box_hw - line_w - border_w
+        local inner_hh = box_hh - line_w - border_w
+
+        -- 4辺の黒縁取りを先に描画して四隅の重なりによる色線欠けを防止
+        append_quad(-outer_hw, -outer_hh, outer_hw, -inner_hh, br, bg, bb, ba, br, bg, bb, ba)
+        append_quad(-outer_hw, inner_hh, outer_hw, outer_hh, br, bg, bb, ba, br, bg, bb, ba)
+        append_quad(-outer_hw, -inner_hh, -inner_hw, inner_hh, br, bg, bb, ba, br, bg, bb, ba)
+        append_quad(inner_hw, -inner_hh, outer_hw, inner_hh, br, bg, bb, ba, br, bg, bb, ba)
+
+        -- 色付き内枠を描画
+        append_quad(-box_hw, -box_hh, box_hw, -box_hh + line_w, gr, gg, gb, ga, gr, gg, gb, ga)
+        append_quad(-box_hw, box_hh - line_w, box_hw, box_hh, gr, gg, gb, ga, gr, gg, gb, ga)
+        append_quad(-box_hw, -box_hh + line_w, -box_hw + line_w, box_hh - line_w, gr, gg, gb, ga, gr, gg, gb, ga)
+        append_quad(box_hw - line_w, -box_hh + line_w, box_hw, box_hh - line_w, gr, gg, gb, ga, gr, gg, gb, ga)
+    end
+
+    if is_safe_area then
+        append_box_outline(0.9)
+        append_box_outline(0.8)
+    end
+
+    if is_center_cross then
+        local cross_len = min(floor(min_side * 0.4), max(8, floor(min_side * 0.05 + 0.5)))
+        if cross_len > half_line then
+            local cx0 = -half_line
+            local cx1 = cx0 + line_w
+            local cy0 = -half_line
+            local cy1 = cy0 + line_w
+
+            -- 十字線の黒縁取りを先に描画
+            append_quad(-cross_len - border_w, cy0 - border_w, cross_len + border_w, cy1 + border_w, br, bg, bb, ba, br, bg, bb, ba)
+            append_quad(cx0 - border_w, -cross_len - border_w, cx1 + border_w, cross_len + border_w, br, bg, bb, ba, br, bg, bb, ba)
+
+            -- 中心の十字線を描画
+            append_quad(-cross_len, cy0, cross_len, cy1, gr, gg, gb, ga, gr, gg, gb, ga)
+            append_quad(cx0, -cross_len, cx1, cross_len, gr, gg, gb, ga, gr, gg, gb, ga)
+        end
+    end
+end
+
+obj.setoption("drawtarget", "tempbuffer", sx, sy)
+obj.drawpoly(vertices, 4)
+
+obj.setoption("drawtarget", "framebuffer")
+obj.copybuffer("object", "tempbuffer")
